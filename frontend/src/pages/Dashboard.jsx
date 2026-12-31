@@ -1,0 +1,1255 @@
+
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  FileText,
+  Plus,
+  LogOut,
+  LoaderCircle,
+  ArrowUpRight,
+  ClipboardList,
+  Clock3,
+  CheckCircle2,
+  PlayCircle,
+  Sparkles,
+  Search,
+  SlidersHorizontal,
+  X,
+  FolderOpen,
+  TrendingUp,
+  RotateCcw,
+  BarChart3,
+  Activity,
+  ShieldCheck,
+  LayoutDashboard,
+  ChevronRight,
+  CalendarDays,
+  Zap,
+  Command,
+  Target,
+  Menu,
+} from "lucide-react";
+import toast from "react-hot-toast";
+import { useAuth } from "../context/AuthContext";
+import api from "../services/api";
+
+const PROJECTS_KEY = "briefready_active_projects";
+
+const PROJECT_STAGES = [
+  "AI Analysis",
+  "Approval",
+  "Clarification",
+  "Final Brief",
+];
+
+const FILTERS = [
+  { label: "All Projects", value: "all" },
+  { label: "Pending Review", value: "pending_review" },
+  { label: "In Progress", value: "in_progress" },
+  { label: "Clarification Done", value: "completed" },
+  { label: "Brief Generated", value: "brief_generated" },
+];
+
+function getTrackedProjects() {
+  try {
+    const projects = JSON.parse(
+      localStorage.getItem(PROJECTS_KEY) || "[]"
+    );
+    return Array.isArray(projects) ? projects : [];
+  } catch (error) {
+    console.error("Unable to read projects:", error);
+    return [];
+  }
+}
+
+function getProjectProgress(status) {
+  switch (status) {
+    case "pending_review": return 25;
+    case "in_progress": return 50;
+    case "completed": return 75;
+    case "brief_generated": return 100;
+    default: return 0;
+  }
+}
+
+function getCompletedStages(status) {
+  switch (status) {
+    case "pending_review": return 1;
+    case "in_progress": return 2;
+    case "completed": return 3;
+    case "brief_generated": return 4;
+    default: return 0;
+  }
+}
+
+function getStatusLabel(status) {
+  switch (status) {
+    case "pending_review": return "Pending review";
+    case "in_progress": return "In progress";
+    case "completed": return "Clarification completed";
+    case "brief_generated": return "Brief generated";
+    default: return "Active";
+  }
+}
+
+function getStatusStyle(status) {
+  switch (status) {
+    case "pending_review":
+      return "bg-amber-50 text-amber-700 ring-amber-200";
+    case "in_progress":
+      return "bg-violet-50 text-violet-700 ring-violet-200";
+    case "completed":
+      return "bg-sky-50 text-sky-700 ring-sky-200";
+    case "brief_generated":
+      return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+    default:
+      return "bg-gray-100 text-gray-600 ring-gray-200";
+  }
+}
+
+function getProjectAction(project) {
+  switch (project.status) {
+    case "pending_review":
+      return {
+        label: "Review Analysis",
+        to: `/new-brief?analysisId=${project.analysisId}`,
+        icon: <ClipboardList size={16} />,
+      };
+    case "in_progress":
+      return {
+        label: "Continue Clarification",
+        to: `/completion/${project.analysisId}`,
+        icon: <PlayCircle size={16} />,
+      };
+    case "completed":
+      return {
+        label: "Generate Project Brief",
+        to: `/completion/${project.analysisId}`,
+        icon: <Sparkles size={16} />,
+      };
+    case "brief_generated":
+      return {
+        label: "View Project Brief",
+        to: project.briefId ? `/brief/${project.briefId}` : "/dashboard",
+        icon: <FileText size={16} />,
+      };
+    default:
+      return {
+        label: "Continue Project",
+        to: `/completion/${project.analysisId}`,
+        icon: <ArrowUpRight size={16} />,
+      };
+  }
+}
+
+function getProjectDate(project) {
+  const date =
+    project.createdAt ||
+    project.updatedAt ||
+    project.generatedAt ||
+    project.completedAt;
+
+  if (!date) return 0;
+
+  const timestamp = new Date(date).getTime();
+  return Number.isNaN(timestamp) ? 0 : timestamp;
+}
+
+function formatActivityDate(date) {
+  if (!date) return "Date unavailable";
+
+  const parsedDate = new Date(date);
+  if (Number.isNaN(parsedDate.getTime())) return "Date unavailable";
+
+  return parsedDate.toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function getActivityDetails(action) {
+  switch (action) {
+    case "brief_created":
+      return {
+        label: "Brief created",
+        description: "A new project brief was generated.",
+        icon: <FileText size={17} />,
+        style: "bg-violet-100 text-violet-700",
+      };
+    case "submitted_for_review":
+      return {
+        label: "Submitted for review",
+        description: "The brief was submitted for approval.",
+        icon: <Clock3 size={17} />,
+        style: "bg-amber-100 text-amber-700",
+      };
+    case "approved":
+      return {
+        label: "Brief approved",
+        description: "The project brief was approved.",
+        icon: <CheckCircle2 size={17} />,
+        style: "bg-emerald-100 text-emerald-700",
+      };
+    default:
+      return {
+        label: "Project updated",
+        description: "A project activity was recorded.",
+        icon: <Activity size={17} />,
+        style: "bg-gray-100 text-gray-600",
+      };
+  }
+}
+
+function SectionHeading({ icon, title, subtitle, action }) {
+  return (
+    <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+      <div>
+        <div className="flex items-center gap-2">
+          <span className="text-violet-600">{icon}</span>
+          <h2 className="text-lg font-bold tracking-tight text-slate-900">
+            {title}
+          </h2>
+        </div>
+        {subtitle && (
+          <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
+        )}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function StatCard({ title, value, description, icon, iconStyle, trend }) {
+  return (
+    <article className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-violet-200 hover:shadow-xl hover:shadow-violet-100/50">
+      <div className="flex items-start justify-between">
+        <div>
+          <p className="text-sm font-medium text-slate-500">{title}</p>
+          <p className="mt-3 text-3xl font-bold tracking-tight text-slate-900">
+            {value}
+          </p>
+        </div>
+        <div className={`flex h-11 w-11 items-center justify-center rounded-xl transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110 ${iconStyle}`}>
+          {icon}
+        </div>
+      </div>
+      <div className="mt-4 flex items-center justify-between">
+        <p className="text-xs text-slate-500">{description}</p>
+        {trend && (
+          <span className="text-xs font-semibold text-emerald-600">{trend}</span>
+        )}
+      </div>
+      <div className="absolute bottom-0 left-0 h-0.5 w-0 bg-violet-600 transition-all duration-500 group-hover:w-full" />
+    </article>
+  );
+}
+
+function ProjectProgress({ status }) {
+  const progress = getProjectProgress(status);
+  const completedStages = getCompletedStages(status);
+
+  return (
+    <div className="mt-5">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs font-semibold text-slate-500">
+          Workflow progress
+        </span>
+        <span className="text-xs font-bold text-violet-700">{progress}%</span>
+      </div>
+
+      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-violet-600 to-indigo-500 transition-all duration-1000"
+          style={{ width: `${progress}%` }}
+        />
+      </div>
+
+      <div className="mt-4 grid grid-cols-4 gap-1">
+        {PROJECT_STAGES.map((stage, index) => {
+          const isCompleted = index < completedStages;
+          const isCurrent = index === completedStages;
+
+          return (
+            <div key={stage} className="min-w-0">
+              <div
+                className={`mb-2 h-1 rounded-full ${
+                  isCompleted
+                    ? "bg-violet-600"
+                    : isCurrent
+                      ? "bg-violet-300"
+                      : "bg-slate-100"
+                }`}
+              />
+              <span className={`block truncate text-[9px] ${
+                isCompleted || isCurrent
+                  ? "font-semibold text-slate-600"
+                  : "text-slate-400"
+              }`}>
+                {stage}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ProjectCard({ project }) {
+  const action = getProjectAction(project);
+  const completed = project.status === "brief_generated";
+
+  return (
+    <article className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-violet-300 hover:shadow-xl hover:shadow-violet-100/50">
+      <div className={`absolute right-0 top-0 h-24 w-24 rounded-bl-full opacity-60 ${
+        completed ? "bg-emerald-50" : "bg-violet-50"
+      }`} />
+
+      <div className="relative">
+        <div className="mb-5 flex items-center justify-between">
+          <div className={`flex h-11 w-11 items-center justify-center rounded-xl ${
+            completed
+              ? "bg-emerald-100 text-emerald-700"
+              : "bg-violet-100 text-violet-700"
+          }`}>
+            <FileText size={21} />
+          </div>
+          <span className={`rounded-full px-3 py-1.5 text-[10px] font-bold ring-1 ring-inset ${getStatusStyle(project.status)}`}>
+            {getStatusLabel(project.status)}
+          </span>
+        </div>
+
+        <h3 className="line-clamp-1 text-base font-bold text-slate-900 transition-colors group-hover:text-violet-700">
+          {project.title || "Untitled Project"}
+        </h3>
+
+        <p className="mt-2 line-clamp-2 min-h-10 text-sm leading-5 text-slate-500">
+          {project.originalRequest || "Continue working on your project."}
+        </p>
+
+        <ProjectProgress status={project.status} />
+
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <Link
+            to={action.to}
+            className={`group/action flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition-all duration-300 active:scale-[0.98] ${
+              completed
+                ? "border border-slate-200 bg-white text-slate-700 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+                : "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-violet-200 hover:-translate-y-0.5 hover:from-violet-700 hover:to-indigo-700 hover:shadow-lg hover:shadow-violet-300"
+            }`}
+          >
+            {action.icon}
+            {action.label}
+            <ArrowUpRight
+              size={15}
+              className="transition-transform duration-300 group-hover/action:-translate-y-0.5 group-hover/action:translate-x-0.5"
+            />
+          </Link>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function ProjectAnalytics({ projects, completionRate }) {
+  const statusItems = [
+    { label: "Pending Review", status: "pending_review", color: "bg-amber-500" },
+    { label: "In Progress", status: "in_progress", color: "bg-violet-500" },
+    { label: "Clarification Done", status: "completed", color: "bg-sky-500" },
+    { label: "Brief Generated", status: "brief_generated", color: "bg-emerald-500" },
+  ];
+
+  const total = projects.length;
+
+  const counts = statusItems.map((item) => ({
+    ...item,
+    count: projects.filter((project) => project.status === item.status).length,
+  }));
+
+  return (
+    <section className="mb-10 grid gap-5 lg:grid-cols-3">
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm lg:col-span-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+              <BarChart3 size={19} />
+            </div>
+            <div>
+              <h2 className="font-bold text-slate-900">Project overview</h2>
+              <p className="text-xs text-slate-500">Your workflow distribution</p>
+            </div>
+          </div>
+          <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600">
+            {total} Total
+          </span>
+        </div>
+
+        <div className="mt-7 space-y-5">
+          {counts.map((item) => {
+            const percentage = total > 0 ? (item.count / total) * 100 : 0;
+
+            return (
+              <div key={item.status}>
+                <div className="mb-2 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2.5 w-2.5 rounded-full ${item.color}`} />
+                    <span className="text-sm font-medium text-slate-700">{item.label}</span>
+                  </div>
+                  <span className="text-xs font-bold text-slate-500">
+                    {item.count} <span className="font-normal">({Math.round(percentage)}%)</span>
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className={`h-full rounded-full ${item.color} transition-all duration-1000`}
+                    style={{ width: `${percentage}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#28205D] via-violet-800 to-indigo-700 p-6 text-white shadow-lg shadow-violet-200">
+        <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full border-[25px] border-white/10" />
+        <div className="pointer-events-none absolute -bottom-16 -left-12 h-40 w-40 rounded-full bg-indigo-400/20 blur-2xl" />
+
+        <div className="relative">
+          <div className="flex items-center gap-2 text-violet-200">
+            <Target size={19} />
+            <span className="text-sm font-semibold">Completion rate</span>
+          </div>
+
+          <div className="mt-8 flex items-end gap-2">
+            <span className="text-5xl font-bold tracking-tight">{completionRate}%</span>
+            <span className="mb-1 text-xs text-violet-200">of projects</span>
+          </div>
+
+          <div className="mt-5 h-2 overflow-hidden rounded-full bg-white/20">
+            <div
+              className="h-full rounded-full bg-white transition-all duration-1000"
+              style={{ width: `${completionRate}%` }}
+            />
+          </div>
+
+          <p className="mt-5 text-sm leading-6 text-violet-100">
+            {completionRate === 100 && total > 0
+              ? "Amazing! All your tracked projects have generated final briefs."
+              : "Keep progressing through your workflow and turn every idea into a clear brief."}
+          </p>
+
+          <div className="mt-7 flex items-center gap-2 border-t border-white/15 pt-4 text-xs text-violet-200">
+            <Zap size={14} />
+            <span>Every great project starts with clarity.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RecentActivity({ briefs }) {
+  const activities = useMemo(() => {
+    return briefs
+      .flatMap((brief) =>
+        (Array.isArray(brief.activity) ? brief.activity : []).map((event, index) => ({
+          ...event,
+          briefId: brief._id,
+          briefTitle: brief.title || "Untitled Project",
+          uniqueKey: `${brief._id}-${event.action}-${event.performedAt || index}`,
+        }))
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.performedAt || 0).getTime() -
+          new Date(a.performedAt || 0).getTime()
+      )
+      .slice(0, 6);
+  }, [briefs]);
+
+  return (
+    <section className="mb-10 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+      <SectionHeading
+        icon={<Activity size={19} />}
+        title="Recent activity"
+        subtitle="A timeline of updates from your workspace."
+        action={
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Activity log
+          </span>
+        }
+      />
+
+      {activities.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-200 px-5 py-10 text-center">
+          <Activity size={28} className="mx-auto mb-3 text-slate-300" />
+          <p className="text-sm font-semibold text-slate-700">No activity recorded yet</p>
+          <p className="mt-1 text-xs text-slate-500">Your project activities will appear here.</p>
+        </div>
+      ) : (
+        <div className="space-y-0">
+          {activities.map((event, index) => {
+            const details = getActivityDetails(event.action);
+
+            return (
+              <div key={event.uniqueKey} className="group flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div className={`z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${details.style}`}>
+                    {details.icon}
+                  </div>
+                  {index !== activities.length - 1 && (
+                    <div className="my-1 min-h-7 w-px flex-1 bg-slate-200" />
+                  )}
+                </div>
+
+                <div className="mb-5 min-w-0 flex-1 rounded-xl border border-transparent p-2 transition-all group-hover:border-slate-100 group-hover:bg-slate-50">
+                  <div className="flex flex-col justify-between gap-1 sm:flex-row sm:items-start">
+                    <div>
+                      <p className="text-sm font-bold text-slate-800">{details.label}</p>
+                      <Link
+                        to={`/brief/${event.briefId}`}
+                        className="mt-1 block truncate text-sm font-medium text-violet-700 hover:text-violet-900 hover:underline"
+                      >
+                        {event.briefTitle}
+                      </Link>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-slate-400">
+                      {formatActivityDate(event.performedAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {details.description}
+                    {event.performedBy?.name && (
+                      <span className="font-semibold text-slate-700">
+                        {" "}By {event.performedBy.name}
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Dashboard() {
+  const { user, logout } = useAuth();
+
+  const [briefs, setBriefs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [activeProjects, setActiveProjects] = useState(getTrackedProjects);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sortOrder, setSortOrder] = useState("newest");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const fetchBriefs = async () => {
+      try {
+        const response = await api.get("/briefs");
+        setBriefs(response.data?.data?.briefs || []);
+      } catch (error) {
+        console.error("Fetch dashboard briefs:", error);
+        toast.error(error.response?.data?.message || "Unable to load briefs");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchBriefs();
+  }, []);
+
+  useEffect(() => {
+    const refreshProjects = () => setActiveProjects(getTrackedProjects());
+
+    window.addEventListener("focus", refreshProjects);
+    window.addEventListener("storage", refreshProjects);
+
+    return () => {
+      window.removeEventListener("focus", refreshProjects);
+      window.removeEventListener("storage", refreshProjects);
+    };
+  }, []);
+
+  const stats = useMemo(() => ({
+    total: activeProjects.length,
+    active: activeProjects.filter((p) => p.status !== "brief_generated").length,
+    completed: activeProjects.filter((p) => p.status === "brief_generated").length,
+    briefs: briefs.length,
+  }), [activeProjects, briefs]);
+
+  const pendingReviews = useMemo(
+    () => briefs.filter((b) => (b.status || "").toLowerCase() === "under_review").length,
+    [briefs]
+  );
+
+  const approvedBriefs = useMemo(
+    () => briefs.filter((b) => (b.status || "").toLowerCase() === "approved").length,
+    [briefs]
+  );
+
+  const completionRate = useMemo(() => {
+    if (!activeProjects.length) return 0;
+    return Math.round((stats.completed / stats.total) * 100);
+  }, [activeProjects, stats]);
+
+  const filterCounts = useMemo(() => {
+    const counts = { all: activeProjects.length };
+
+    FILTERS.forEach((filter) => {
+      if (filter.value !== "all") {
+        counts[filter.value] = activeProjects.filter(
+          (project) => project.status === filter.value
+        ).length;
+      }
+    });
+
+    return counts;
+  }, [activeProjects]);
+
+  const filteredProjects = useMemo(() => {
+    let result = [...activeProjects];
+    const query = searchQuery.trim().toLowerCase();
+
+    if (query) {
+      result = result.filter((project) =>
+        (project.title || "").toLowerCase().includes(query) ||
+        (project.originalRequest || "").toLowerCase().includes(query)
+      );
+    }
+
+    if (statusFilter !== "all") {
+      result = result.filter((project) => project.status === statusFilter);
+    }
+
+    result.sort((a, b) => {
+      if (sortOrder === "alphabetical") {
+        return (a.title || "Untitled").localeCompare(b.title || "Untitled");
+      }
+      if (sortOrder === "oldest") return getProjectDate(a) - getProjectDate(b);
+      return getProjectDate(b) - getProjectDate(a);
+    });
+
+    return result;
+  }, [activeProjects, searchQuery, statusFilter, sortOrder]);
+
+  const ongoingProjects = filteredProjects.filter(
+    (project) => project.status !== "brief_generated"
+  );
+
+  const generatedProjects = filteredProjects.filter(
+    (project) => project.status === "brief_generated"
+  );
+
+  const hasFilters = searchQuery.trim() !== "" || statusFilter !== "all";
+
+  function clearFilters() {
+    setSearchQuery("");
+    setStatusFilter("all");
+    setSortOrder("newest");
+  }
+
+  const today = new Date().toLocaleDateString("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+
+  return (
+    <div className="min-h-screen bg-[#F5F6FA] text-slate-900">
+
+      {/* Mobile header */}
+      <header className="sticky top-0 z-40 flex items-center justify-between border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur-xl lg:hidden">
+        <Link to="/" className="text-xl font-extrabold tracking-tight">
+          BriefReady<span className="text-violet-600">.</span>
+        </Link>
+        <button
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          className="rounded-xl border border-slate-200 p-2 text-slate-700"
+          aria-label="Toggle navigation"
+        >
+          {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+        </button>
+      </header>
+
+      <div className="flex min-h-screen">
+
+        {/* Sidebar */}
+        <aside className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[#17152E] text-white transition-transform duration-300 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+          mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
+        }`}>
+          <div className="flex h-20 items-center gap-3 border-b border-white/10 px-7">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500 shadow-lg shadow-violet-900/50">
+              <Command size={22} />
+            </div>
+            <Link to="/" className="text-xl font-extrabold tracking-tight">
+              BriefReady<span className="text-violet-400">.</span>
+            </Link>
+          </div>
+
+          <div className="px-5 pt-8">
+            <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
+              Workspace
+            </p>
+
+            <Link
+              to="/dashboard"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center gap-3 rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-950/40"
+            >
+              <LayoutDashboard size={18} />
+              Dashboard
+              <span className="ml-auto h-1.5 w-1.5 rounded-full bg-white" />
+            </Link>
+
+            <Link
+              to="/new-brief"
+              onClick={() => setMobileMenuOpen(false)}
+              className="mt-2 flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <Plus size={18} />
+              Create New Brief
+            </Link>
+
+            <Link
+              to="/review"
+              onClick={() => setMobileMenuOpen(false)}
+              className="mt-2 flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <ClipboardList size={18} />
+              Review Dashboard
+              {pendingReviews > 0 && (
+                <span className="ml-auto rounded-md bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                  {pendingReviews}
+                </span>
+              )}
+            </Link>
+          </div>
+
+          <div className="mx-5 mt-8 border-t border-white/10" />
+
+          <div className="px-5 pt-7">
+            <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
+              Your workspace
+            </p>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
+                <span className="flex items-center gap-3">
+                  <FolderOpen size={17} />
+                  All projects
+                </span>
+                <span className="text-xs text-slate-500">{stats.total}</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
+                <span className="flex items-center gap-3">
+                  <Clock3 size={17} />
+                  In progress
+                </span>
+                <span className="text-xs text-slate-500">{stats.active}</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
+                <span className="flex items-center gap-3">
+                  <CheckCircle2 size={17} />
+                  Completed
+                </span>
+                <span className="text-xs text-slate-500">{stats.completed}</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
+                <span className="flex items-center gap-3">
+                  <FileText size={17} />
+                  Saved briefs
+                </span>
+                <span className="text-xs text-slate-500">{stats.briefs}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-auto p-5">
+            <div className="mb-4 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.06] p-4">
+              <div className="mb-3 flex items-center gap-2 text-violet-300">
+                <Sparkles size={16} />
+                <span className="text-xs font-bold">BRIEFREADY TIP</span>
+              </div>
+              <p className="text-xs leading-5 text-slate-300">
+                Clear requirements make better projects. Keep your briefs organized and up to date.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 border-t border-white/10 pt-4">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-400 to-indigo-500 text-sm font-bold text-white">
+                {(user?.name || "U").charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-white">
+                  {user?.name || "User"}
+                </p>
+                <p className="text-[11px] text-slate-400">Workspace member</p>
+              </div>
+              <button
+                onClick={logout}
+                title="Logout"
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-400"
+              >
+                <LogOut size={17} />
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        {/* Mobile overlay */}
+        {mobileMenuOpen && (
+          <button
+            className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation"
+          />
+        )}
+
+        {/* Main content */}
+        <main className="min-w-0 flex-1">
+
+          {/* Top bar */}
+          <div className="hidden items-center justify-between border-b border-slate-200 bg-white px-8 py-4 lg:flex">
+            <div>
+              <p className="text-xs text-slate-400">Workspace / Dashboard</p>
+              <p className="mt-1 text-sm font-semibold text-slate-700">
+                Your project overview
+              </p>
+            </div>
+
+            <div className="flex items-center gap-4">
+              <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-500">
+                <CalendarDays size={15} />
+                {today}
+              </div>
+              <div className="h-8 w-px bg-slate-200" />
+              <div className="flex items-center gap-2">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-100 text-sm font-bold text-violet-700">
+                  {(user?.name || "U").charAt(0).toUpperCase()}
+                </div>
+                <span className="max-w-36 truncate text-sm font-semibold text-slate-700">
+                  {user?.name || "Welcome"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mx-auto max-w-[1500px] px-5 py-7 sm:px-8 lg:px-10 lg:py-9">
+
+            {/* Welcome hero */}
+            <section className="relative mb-8 overflow-hidden rounded-3xl bg-gradient-to-br from-[#29205D] via-violet-800 to-indigo-700 px-6 py-8 text-white shadow-xl shadow-violet-200/60 sm:px-9 sm:py-10">
+              <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full border-[45px] border-white/[0.06]" />
+              <div className="pointer-events-none absolute -right-5 -bottom-36 h-72 w-72 rounded-full bg-indigo-400/20 blur-3xl" />
+              <div className="pointer-events-none absolute left-1/2 top-0 h-40 w-40 rounded-full bg-violet-400/10 blur-3xl" />
+
+              <div className="relative flex flex-col justify-between gap-8 md:flex-row md:items-center">
+                <div className="max-w-2xl">
+                  <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[10px] font-bold tracking-[0.16em] text-violet-100">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    YOUR WORKSPACE
+                  </div>
+
+                  <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
+                    Welcome back, {user?.name?.split(" ")[0] || "there"}!
+                  </h1>
+
+                  <p className="mt-3 max-w-lg text-sm leading-6 text-violet-100 sm:text-base">
+                    Turn your ideas into structured plans. Your next great project starts here.
+                  </p>
+
+                  <div className="mt-7 flex flex-wrap items-center gap-3">
+                    <Link
+                      to="/new-brief"
+                      className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20"
+                    >
+                      <Plus size={17} />
+                      Create New Brief
+                      <ArrowUpRight size={15} />
+                    </Link>
+
+                    <Link
+                      to="/review"
+                      className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20"
+                    >
+                      <ClipboardList size={17} />
+                      Review Workspace
+                    </Link>
+                  </div>
+                </div>
+
+                <div className="hidden w-48 shrink-0 md:block">
+                  <div className="rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-md">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-violet-100">Your progress</span>
+                      <TrendingUp size={18} className="text-emerald-300" />
+                    </div>
+                    <p className="mt-4 text-4xl font-extrabold">{completionRate}%</p>
+                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/20">
+                      <div
+                        className="h-full rounded-full bg-emerald-300 transition-all duration-1000"
+                        style={{ width: `${completionRate}%` }}
+                      />
+                    </div>
+                    <p className="mt-3 text-[11px] text-violet-100">
+                      Overall completion rate
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Stats */}
+            <section className="mb-10 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                title="Total Projects"
+                value={stats.total}
+                description="All tracked projects"
+                icon={<FolderOpen size={21} />}
+                iconStyle="bg-violet-100 text-violet-700"
+              />
+              <StatCard
+                title="Active Projects"
+                value={stats.active}
+                description="Projects still in progress"
+                icon={<Clock3 size={21} />}
+                iconStyle="bg-amber-100 text-amber-700"
+              />
+              <StatCard
+                title="Completed Projects"
+                value={stats.completed}
+                description="Final briefs generated"
+                icon={<TrendingUp size={21} />}
+                iconStyle="bg-emerald-100 text-emerald-700"
+              />
+              <StatCard
+                title="Saved Briefs"
+                value={stats.briefs}
+                description="Documents in your workspace"
+                icon={<FileText size={21} />}
+                iconStyle="bg-sky-100 text-sky-700"
+              />
+            </section>
+
+            {/* Analytics */}
+            <SectionHeading
+              icon={<BarChart3 size={19} />}
+              title="Workspace insights"
+              subtitle="Understand how your projects are progressing."
+            />
+
+            <ProjectAnalytics
+              projects={activeProjects}
+              completionRate={completionRate}
+            />
+
+            {/* Review statistics */}
+            <section className="mb-10 grid gap-4 sm:grid-cols-2">
+              <Link
+                to="/review"
+                className="group flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-lg"
+              >
+                <div>
+                  <p className="text-sm font-medium text-slate-500">Pending Reviews</p>
+                  <p className="mt-2 text-3xl font-bold text-slate-900">{pendingReviews}</p>
+                  <p className="mt-1 text-xs text-slate-400">Briefs awaiting approval</p>
+                  <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-amber-700">
+                    Open review dashboard <ChevronRight size={14} className="transition-transform group-hover:translate-x-1" />
+                  </span>
+                </div>
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                  <Clock3 size={23} />
+                </div>
+              </Link>
+
+              <Link
+                to="/review"
+                className="group flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-lg"
+              >
+                <div>
+                  <p className="text-sm font-medium text-slate-500">Approved Briefs</p>
+                  <p className="mt-2 text-3xl font-bold text-slate-900">{approvedBriefs}</p>
+                  <p className="mt-1 text-xs text-slate-400">Successfully approved</p>
+                  <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                    View approvals <ChevronRight size={14} className="transition-transform group-hover:translate-x-1" />
+                  </span>
+                </div>
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+                  <ShieldCheck size={23} />
+                </div>
+              </Link>
+            </section>
+
+            {/* Recent Activity */}
+            <RecentActivity briefs={briefs} />
+
+            {/* Project filters */}
+            <section className="mb-10">
+              <SectionHeading
+                icon={<SlidersHorizontal size={19} />}
+                title="Manage your projects"
+                subtitle="Search, organize and continue your work."
+                action={
+                  <span className="rounded-lg bg-violet-50 px-3 py-1.5 text-xs font-bold text-violet-700">
+                    {filteredProjects.length} results
+                  </span>
+                }
+              />
+
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                <div className="relative">
+                  <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search projects by name or description..."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-11 text-sm outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-100"
+                  />
+                  {searchQuery && (
+                    <button
+                      onClick={() => setSearchQuery("")}
+                      aria-label="Clear search"
+                      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-800"
+                    >
+                      <X size={18} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {FILTERS.map((filter) => {
+                    const selected = statusFilter === filter.value;
+
+                    return (
+                      <button
+                        key={filter.value}
+                        onClick={() => setStatusFilter(filter.value)}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all active:scale-95 ${
+                          selected
+                            ? "border-violet-700 bg-violet-700 text-white shadow-md shadow-violet-200"
+                            : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+                        }`}
+                      >
+                        {filter.label}
+                        <span className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+                          selected ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"
+                        }`}>
+                          {filterCounts[filter.value] ?? 0}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs text-slate-500">
+                    Showing <strong className="text-slate-800">{filteredProjects.length}</strong> of {activeProjects.length} projects
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    {hasFilters && (
+                      <button
+                        onClick={clearFilters}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-600 hover:text-violet-800"
+                      >
+                        <RotateCcw size={13} />
+                        Reset filters
+                      </button>
+                    )}
+
+                    <label htmlFor="project-sort" className="text-xs text-slate-500">
+                      Sort by
+                    </label>
+                    <select
+                      id="project-sort"
+                      value={sortOrder}
+                      onChange={(event) => setSortOrder(event.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+                    >
+                      <option value="newest">Newest first</option>
+                      <option value="oldest">Oldest first</option>
+                      <option value="alphabetical">Alphabetical</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Active Projects */}
+            <section className="mb-12">
+              <SectionHeading
+                icon={<Clock3 size={19} />}
+                title="Active projects"
+                subtitle="Pick up where you left off."
+                action={
+                  <span className="rounded-full bg-violet-100 px-3 py-1.5 text-xs font-bold text-violet-700">
+                    {ongoingProjects.length} projects
+                  </span>
+                }
+              />
+
+              {ongoingProjects.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-violet-100 text-violet-600">
+                    <ClipboardList size={27} />
+                  </div>
+                  <h3 className="font-bold text-slate-800">
+                    {hasFilters ? "No matching active projects" : "No active projects yet"}
+                  </h3>
+                  <p className="mx-auto mt-2 max-w-sm text-sm text-slate-500">
+                    {hasFilters
+                      ? "Try another search term or change your status filter."
+                      : "Start by analyzing your first project idea."}
+                  </p>
+                  {hasFilters ? (
+                    <button
+                      onClick={clearFilters}
+                      className="mt-5 rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800"
+                    >
+                      Clear filters
+                    </button>
+                  ) : (
+                    <Link
+                      to="/new-brief"
+                      className="mt-5 inline-flex items-center gap-2 rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800"
+                    >
+                      <Plus size={16} />
+                      Create your first project
+                    </Link>
+                  )}
+                </div>
+              ) : (
+                <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                  {ongoingProjects.map((project) => (
+                    <ProjectCard key={project.analysisId} project={project} />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Completed Projects */}
+            {generatedProjects.length > 0 && (
+              <section className="mb-12">
+                <SectionHeading
+                  icon={<CheckCircle2 size={19} />}
+                  title="Completed projects"
+                  subtitle="Your final project briefs are ready."
+                  action={
+                    <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                      {generatedProjects.length} completed
+                    </span>
+                  }
+                />
+                <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                  {generatedProjects.map((project) => (
+                    <ProjectCard key={project.analysisId} project={project} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Recent Briefs */}
+            <section className="mb-10">
+              <SectionHeading
+                icon={<FileText size={19} />}
+                title="Recent briefs"
+                subtitle="Access your generated project documents."
+                action={
+                  <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600">
+                    {briefs.length} total
+                  </span>
+                }
+              />
+
+              {loading ? (
+                <div className="flex items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white py-12 text-sm text-slate-500">
+                  <LoaderCircle className="animate-spin text-violet-600" size={20} />
+                  Loading your briefs...
+                </div>
+              ) : briefs.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+                  <FileText size={32} className="mx-auto mb-4 text-slate-300" />
+                  <h3 className="font-bold text-slate-800">No briefs yet</h3>
+                  <p className="mt-2 text-sm text-slate-500">
+                    Your generated project documents will appear here.
+                  </p>
+                  <Link
+                    to="/new-brief"
+                    className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-violet-700 hover:text-violet-900"
+                  >
+                    Create your first brief <ArrowUpRight size={16} />
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {briefs.map((brief) => (
+                    <Link
+                      to={`/brief/${brief._id}`}
+                      key={brief._id}
+                      className="group block rounded-2xl outline-none focus:ring-2 focus:ring-violet-500 focus:ring-offset-2"
+                    >
+                      <article className="h-full rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-300 group-hover:-translate-y-1 group-hover:border-violet-300 group-hover:shadow-xl group-hover:shadow-violet-100/50">
+                        <div className="mb-5 flex items-center justify-between">
+                          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-100 text-violet-700 transition-transform group-hover:scale-110">
+                            <FileText size={21} />
+                          </div>
+                          <span className={`rounded-full px-3 py-1.5 text-[10px] font-bold capitalize ring-1 ring-inset ${
+                            brief.status === "approved"
+                              ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                              : brief.status === "under_review"
+                                ? "bg-amber-50 text-amber-700 ring-amber-200"
+                                : "bg-slate-100 text-slate-600 ring-slate-200"
+                          }`}>
+                            {brief.status?.replaceAll("_", " ") || "Draft"}
+                          </span>
+                        </div>
+
+                        <h3 className="line-clamp-1 font-bold text-slate-900 transition-colors group-hover:text-violet-700">
+                          {brief.title || "Untitled Brief"}
+                        </h3>
+
+                        <p className="mt-2 line-clamp-3 min-h-[66px] text-sm leading-6 text-slate-500">
+                          {brief.summary || "No summary available."}
+                        </p>
+
+                        <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
+                          <span className="text-xs font-bold text-violet-700">
+                            View project brief
+                          </span>
+                          <ArrowUpRight
+                            size={17}
+                            className="text-slate-400 transition-transform group-hover:-translate-y-1 group-hover:translate-x-1 group-hover:text-violet-700"
+                          />
+                        </div>
+                      </article>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Footer */}
+            <footer className="flex flex-col items-center justify-between gap-3 border-t border-slate-200 py-6 text-xs text-slate-400 sm:flex-row">
+              <p>© {new Date().getFullYear()} BriefReady. All rights reserved.</p>
+              <p className="flex items-center gap-1.5">
+                <Sparkles size={13} className="text-violet-500" />
+                Turn vague ideas into clear project briefs.
+              </p>
+            </footer>
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default Dashboard;

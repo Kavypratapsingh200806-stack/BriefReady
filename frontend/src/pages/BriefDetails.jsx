@@ -1,0 +1,1033 @@
+
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  FileText,
+  LoaderCircle,
+  CheckCircle2,
+  AlertCircle,
+  HelpCircle,
+  Download,
+  Pencil,
+  Save,
+  X,
+  Send,
+} from "lucide-react";
+import toast from "react-hot-toast";
+import { jsPDF } from "jspdf";
+import api from "../services/api";
+
+// ---------------- HELPER FUNCTIONS ----------------
+
+function formatItem(item) {
+  if (typeof item === "string") return item;
+
+  if (item && typeof item === "object") {
+    return (
+      item.text ||
+      item.question ||
+      item.answer ||
+      item.title ||
+      JSON.stringify(item)
+    );
+  }
+
+  return String(item ?? "");
+}
+
+function listToText(items) {
+  if (!Array.isArray(items)) return items ? formatItem(items) : "";
+  return items.map(formatItem).join("\n");
+}
+
+function textToList(value) {
+  return value
+    .split("\n")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+// ---------------- PDF GENERATION ----------------
+
+function addPDFText(doc, text, x, y, maxWidth, fontSize = 10) {
+  doc.setFontSize(fontSize);
+
+  const lines = doc.splitTextToSize(
+    String(text || "Not specified"),
+    maxWidth
+  );
+
+  const lineHeight = fontSize * 0.55;
+
+  if (y + lines.length * lineHeight > 275) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.text(lines, x, y);
+
+  return y + lines.length * lineHeight + 4;
+}
+
+function addPDFSection(doc, title, content, y) {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 18;
+  const contentWidth = pageWidth - margin * 2;
+
+  if (y > 255) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.setFillColor(245, 243, 255);
+  doc.roundedRect(
+    margin,
+    y - 5,
+    contentWidth,
+    11,
+    2,
+    2,
+    "F"
+  );
+
+  doc.setTextColor(91, 63, 190);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text(title, margin + 4, y + 2.5);
+
+  y += 15;
+
+  doc.setTextColor(65, 65, 65);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+
+  if (Array.isArray(content)) {
+    if (content.length === 0) {
+      y = addPDFText(
+        doc,
+        "No information available.",
+        margin + 3,
+        y,
+        contentWidth - 6
+      );
+    } else {
+      content.forEach((item) => {
+        y = addPDFText(
+          doc,
+          `- ${formatItem(item)}`,
+          margin + 3,
+          y,
+          contentWidth - 6
+        );
+      });
+    }
+  } else {
+    y = addPDFText(
+      doc,
+      formatItem(content),
+      margin + 3,
+      y,
+      contentWidth - 6
+    );
+  }
+
+  return y + 5;
+}
+
+function generateBriefPDF(brief) {
+  const doc = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: "a4",
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 18;
+  const contentWidth = pageWidth - margin * 2;
+
+  let y = 20;
+
+  // Brand header
+  doc.setFillColor(91, 63, 190);
+  doc.roundedRect(margin, y, contentWidth, 22, 3, 3, "F");
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(18);
+  doc.text("BriefReady.", margin + 6, y + 10);
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.text(
+    "PROJECT REQUIREMENTS DOCUMENT",
+    margin + 6,
+    y + 16
+  );
+
+  y += 34;
+
+  // Project title
+  doc.setTextColor(25, 25, 25);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(20);
+
+  const titleLines = doc.splitTextToSize(
+    brief.title || "Untitled Project",
+    contentWidth
+  );
+
+  doc.text(titleLines, margin, y);
+  y += titleLines.length * 9 + 5;
+
+  // Status and date
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(120, 120, 120);
+
+  doc.text(
+    `Status: ${(brief.status || "draft").replaceAll("_", " ")}`,
+    margin,
+    y
+  );
+
+  doc.text(
+    `Generated: ${new Date().toLocaleDateString("en-IN")}`,
+    margin + 75,
+    y
+  );
+
+  y += 12;
+
+  doc.setDrawColor(225, 225, 225);
+  doc.line(margin, y, pageWidth - margin, y);
+  y += 12;
+
+  // Document sections
+  y = addPDFSection(doc, "PROJECT SUMMARY", brief.summary, y);
+
+  if (brief.originalRequest) {
+    y = addPDFSection(
+      doc,
+      "ORIGINAL PROJECT REQUEST",
+      brief.originalRequest,
+      y
+    );
+  }
+
+  if (brief.scope) {
+    y = addPDFSection(
+      doc,
+      "SCOPE - INCLUDED",
+      brief.scope.included || [],
+      y
+    );
+
+    y = addPDFSection(
+      doc,
+      "SCOPE - EXCLUDED",
+      brief.scope.excluded || [],
+      y
+    );
+  }
+
+  y = addPDFSection(
+    doc,
+    "DELIVERABLES",
+    brief.deliverables || [],
+    y
+  );
+
+  y = addPDFSection(
+    doc,
+    "REQUIREMENTS",
+    brief.requirements || [],
+    y
+  );
+
+  y = addPDFSection(
+    doc,
+    "AMBIGUITIES",
+    brief.ambiguities || [],
+    y
+  );
+
+  y = addPDFSection(
+    doc,
+    "CLARIFICATION QUESTIONS",
+    brief.clarificationQuestions || [],
+    y
+  );
+
+  if (brief.completionAnswers?.length > 0) {
+    const answers = brief.completionAnswers.map(
+      (item, index) =>
+        `${index + 1}. ${item.question || "Question"}\nAnswer: ${formatItem(item.answer)}`
+    );
+
+    y = addPDFSection(
+      doc,
+      "CLARIFICATION ANSWERS",
+      answers,
+      y
+    );
+  }
+
+  if (brief.constraints) {
+    y = addPDFSection(
+      doc,
+      "PROJECT CONSTRAINTS",
+      brief.constraints,
+      y
+    );
+  }
+
+  if (brief.timeline) {
+    y = addPDFSection(
+      doc,
+      "PROJECT TIMELINE",
+      brief.timeline,
+      y
+    );
+  }
+
+  if (brief.budget) {
+    y = addPDFSection(
+      doc,
+      "PROJECT BUDGET",
+      brief.budget,
+      y
+    );
+  }
+
+  // Footer on all pages
+  const pageCount = doc.internal.getNumberOfPages();
+
+  for (let page = 1; page <= pageCount; page++) {
+    doc.setPage(page);
+
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    doc.setDrawColor(225, 225, 225);
+    doc.line(
+      margin,
+      pageHeight - 15,
+      pageWidth - margin,
+      pageHeight - 15
+    );
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(140, 140, 140);
+
+    doc.text(
+      "Generated with BriefReady",
+      margin,
+      pageHeight - 9
+    );
+
+    doc.text(
+      `Page ${page} of ${pageCount}`,
+      pageWidth - margin,
+      pageHeight - 9,
+      { align: "right" }
+    );
+  }
+
+  const safeTitle = (brief.title || "project-brief")
+    .replace(/[^a-z0-9]/gi, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .toLowerCase();
+
+  doc.save(`${safeTitle || "project-brief"}.pdf`);
+}
+
+// ---------------- UI COMPONENTS ----------------
+
+function BriefSection({ title, icon: Icon, children }) {
+  return (
+    <section className="rounded-xl border border-[#E5E5E5] bg-white p-6">
+      <div className="mb-5 flex items-center gap-2">
+        {Icon && <Icon size={20} className="text-violet-600" />}
+        <h2 className="font-semibold">{title}</h2>
+      </div>
+
+      {children}
+    </section>
+  );
+}
+
+function ItemList({ items, emptyMessage = "No information available." }) {
+  if (!items || items.length === 0) {
+    return <p className="text-sm text-gray-500">{emptyMessage}</p>;
+  }
+
+  return (
+    <ul className="space-y-3">
+      {items.map((item, index) => (
+        <li
+          key={item?._id || index}
+          className="flex items-start gap-3 text-sm leading-6 text-gray-600"
+        >
+          <CheckCircle2
+            size={17}
+            className="mt-1 shrink-0 text-green-600"
+          />
+          <span>{formatItem(item)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function EditField({
+  label,
+  value,
+  onChange,
+  rows = 3,
+  required = false,
+}) {
+  return (
+    <div>
+      <label className="mb-2 block text-sm font-medium text-gray-700">
+        {label}
+        {required && <span className="ml-1 text-red-500">*</span>}
+      </label>
+
+      <textarea
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        rows={rows}
+        required={required}
+        className="w-full resize-y rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm leading-6 outline-none transition placeholder:text-gray-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-100"
+      />
+    </div>
+  );
+}
+
+// ---------------- MAIN PAGE ----------------
+
+function BriefDetails() {
+  const { briefId } = useParams();
+
+  const [brief, setBrief] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
+
+  const [formData, setFormData] = useState({
+    title: "",
+    summary: "",
+    included: "",
+    excluded: "",
+    deliverables: "",
+    ambiguities: "",
+    clarificationQuestions: "",
+    constraints: "",
+    timeline: "",
+    budget: "",
+  });
+
+  // Fetch brief
+  useEffect(() => {
+    const fetchBrief = async () => {
+      try {
+        const response = await api.get(`/briefs/${briefId}`);
+        setBrief(response.data.data.brief);
+      } catch (error) {
+        toast.error(
+          error.response?.data?.message ||
+            "Unable to load this project brief."
+        );
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchBrief();
+  }, [briefId]);
+
+  // ---------------- EDIT FUNCTIONALITY ----------------
+
+  const startEditing = () => {
+    setFormData({
+      title: brief.title || "",
+      summary: brief.summary || "",
+      included: listToText(brief.scope?.included),
+      excluded: listToText(brief.scope?.excluded),
+      deliverables: listToText(brief.deliverables),
+      ambiguities: listToText(brief.ambiguities),
+      clarificationQuestions: listToText(
+        brief.clarificationQuestions
+      ),
+      constraints: brief.constraints
+        ? formatItem(brief.constraints)
+        : "",
+      timeline: brief.timeline ? formatItem(brief.timeline) : "",
+      budget: brief.budget ? formatItem(brief.budget) : "",
+    });
+
+    setEditing(true);
+  };
+
+  const updateField = (field, value) => {
+    setFormData((previous) => ({
+      ...previous,
+      [field]: value,
+    }));
+  };
+
+  const handleSave = async (event) => {
+    event.preventDefault();
+
+    if (!formData.title.trim()) {
+      toast.error("Project title is required.");
+      return;
+    }
+
+    if (!formData.summary.trim()) {
+      toast.error("Project summary is required.");
+      return;
+    }
+
+    const payload = {
+      title: formData.title.trim(),
+      summary: formData.summary.trim(),
+      scope: {
+        included: textToList(formData.included),
+        excluded: textToList(formData.excluded),
+      },
+      deliverables: textToList(formData.deliverables),
+      ambiguities: textToList(formData.ambiguities),
+      clarificationQuestions: textToList(
+        formData.clarificationQuestions
+      ),
+      constraints: formData.constraints.trim(),
+      timeline: formData.timeline.trim(),
+      budget: formData.budget.trim(),
+    };
+
+    try {
+      setSaving(true);
+
+      const response = await api.patch(
+        `/briefs/${briefId}`,
+        payload
+      );
+
+      const updatedBrief = response.data.data.brief;
+
+      setBrief(updatedBrief || { ...brief, ...payload });
+      setEditing(false);
+
+      toast.success("Project brief updated successfully!");
+    } catch (error) {
+      console.error("Update brief error:", error.response?.data || error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to save changes. Please try again."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ---------------- SUBMIT FOR REVIEW ----------------
+
+  const handleSubmitForReview = async () => {
+    try {
+      setSubmitting(true);
+
+      const response = await api.post(
+        `/briefs/${briefId}/submit`
+      );
+
+      const updatedBrief = response.data?.data?.brief;
+
+      setBrief((previous) => ({
+        ...previous,
+        ...(updatedBrief || {}),
+        status: updatedBrief?.status || "under_review",
+      }));
+
+      setShowSubmitConfirm(false);
+
+      toast.success("Project brief submitted for review!");
+    } catch (error) {
+      console.error("Submit brief error:", error.response?.data || error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to submit your project brief."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // ---------------- PDF DOWNLOAD ----------------
+
+  const handleDownloadPDF = () => {
+    if (!brief || downloading) return;
+
+    try {
+      setDownloading(true);
+      generateBriefPDF(brief);
+      toast.success("Project brief downloaded successfully!");
+    } catch (error) {
+      console.error("PDF generation error:", error);
+      toast.error("Unable to generate PDF. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  // ---------------- LOADING ----------------
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#FAFAF9]">
+        <div className="flex items-center gap-3 text-gray-500">
+          <LoaderCircle className="animate-spin" size={22} />
+          Loading project brief...
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------- NOT FOUND ----------------
+
+  if (!brief) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#FAFAF9] px-6 text-center">
+        <FileText size={40} className="mb-4 text-gray-400" />
+
+        <h1 className="text-xl font-semibold">
+          Brief not found
+        </h1>
+
+        <p className="mt-2 text-sm text-gray-500">
+          This brief could not be loaded. It may have been deleted or
+          may not be available.
+        </p>
+
+        <Link
+          to="/dashboard"
+          className="mt-6 rounded-lg bg-violet-600 px-5 py-3 text-sm font-medium text-white hover:bg-violet-700"
+        >
+          Back to Dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  const isDraft =
+    (brief.status || "draft").toLowerCase() === "draft";
+
+  // ---------------- MAIN UI ----------------
+
+  return (
+    <div className="min-h-screen bg-[#FAFAF9] text-[#171717]">
+
+      {/* HEADER */}
+      <header className="border-b border-[#E5E5E5] bg-white">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+          <Link
+            to="/dashboard"
+            className="flex items-center gap-2 text-sm text-gray-600 transition hover:text-violet-600"
+          >
+            <ArrowLeft size={18} />
+            Back to Dashboard
+          </Link>
+
+          <Link to="/" className="text-xl font-bold tracking-tight">
+            BriefReady<span className="text-violet-600">.</span>
+          </Link>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl space-y-6 px-6 py-12">
+
+        {/* SUBMISSION CONFIRMATION MODAL */}
+        {showSubmitConfirm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm">
+            <div className="w-full max-w-md rounded-2xl bg-white p-7 shadow-2xl">
+
+              <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-full bg-green-50">
+                <Send size={22} className="text-green-600" />
+              </div>
+
+              <h2 className="text-xl font-semibold text-gray-900">
+                Submit project brief?
+              </h2>
+
+              <p className="mt-3 text-sm leading-6 text-gray-500">
+                Your project brief will be submitted for review.
+                Once submitted, you will no longer be able to edit it.
+              </p>
+
+              <div className="mt-7 flex justify-end gap-3">
+                <button
+                  onClick={() => setShowSubmitConfirm(false)}
+                  disabled={submitting}
+                  className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  onClick={handleSubmitForReview}
+                  disabled={submitting}
+                  className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-60"
+                >
+                  {submitting ? (
+                    <LoaderCircle size={16} className="animate-spin" />
+                  ) : (
+                    <Send size={16} />
+                  )}
+
+                  {submitting
+                    ? "Submitting..."
+                    : "Confirm Submission"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* PROJECT HEADING */}
+        <section className="rounded-2xl border border-[#E5E5E5] bg-white p-7 sm:p-9">
+
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <span className="flex items-center gap-2 rounded-full bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-700">
+              <FileText size={14} />
+              PROJECT BRIEF
+            </span>
+
+            <span className="rounded-full bg-gray-100 px-3 py-1.5 text-xs capitalize text-gray-600">
+              {brief.status?.replaceAll("_", " ") || "Draft"}
+            </span>
+          </div>
+
+          <h1 className="text-3xl font-semibold tracking-tight">
+            {brief.title}
+          </h1>
+
+          <p className="mt-4 text-sm leading-7 text-gray-600">
+            {brief.summary}
+          </p>
+
+          {/* ACTION BUTTONS */}
+          <div className="mt-7 flex flex-wrap gap-3 border-t border-gray-100 pt-6">
+
+            {isDraft && !editing && (
+              <>
+                <button
+                  onClick={startEditing}
+                  className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-violet-700"
+                >
+                  <Pencil size={17} />
+                  Edit Brief
+                </button>
+
+                <button
+                  onClick={() => setShowSubmitConfirm(true)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-green-700"
+                >
+                  <Send size={17} />
+                  Submit for Review
+                </button>
+              </>
+            )}
+
+            <button
+              onClick={handleDownloadPDF}
+              disabled={downloading}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+            >
+              {downloading ? (
+                <LoaderCircle size={17} className="animate-spin" />
+              ) : (
+                <Download size={17} />
+              )}
+
+              {downloading ? "Generating PDF..." : "Download PDF"}
+            </button>
+          </div>
+
+          {!isDraft && (
+            <p className="mt-3 text-xs text-gray-400">
+              This brief is no longer in draft status, so editing and submission are disabled.
+            </p>
+          )}
+        </section>
+
+        {/* ---------------- EDIT MODE ---------------- */}
+
+        {editing ? (
+          <form onSubmit={handleSave} className="space-y-6">
+
+            <section className="rounded-xl border border-violet-200 bg-violet-50/60 p-5">
+              <div className="flex items-center gap-2">
+                <Pencil size={19} className="text-violet-600" />
+
+                <h2 className="font-semibold text-violet-900">
+                  Edit your project brief
+                </h2>
+              </div>
+
+              <p className="mt-2 text-sm text-violet-800/80">
+                For list fields, write one item per line.
+                Your original AI analysis and requirements will remain unchanged.
+              </p>
+            </section>
+
+            <BriefSection title="Basic information" icon={FileText}>
+              <div className="space-y-5">
+                <EditField
+                  label="Project title"
+                  value={formData.title}
+                  onChange={(value) => updateField("title", value)}
+                  rows={2}
+                  required
+                />
+
+                <EditField
+                  label="Project summary"
+                  value={formData.summary}
+                  onChange={(value) => updateField("summary", value)}
+                  rows={5}
+                  required
+                />
+              </div>
+            </BriefSection>
+
+            <BriefSection title="Project scope" icon={CheckCircle2}>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <EditField
+                  label="Included (one item per line)"
+                  value={formData.included}
+                  onChange={(value) => updateField("included", value)}
+                  rows={6}
+                />
+
+                <EditField
+                  label="Excluded (one item per line)"
+                  value={formData.excluded}
+                  onChange={(value) => updateField("excluded", value)}
+                  rows={6}
+                />
+              </div>
+            </BriefSection>
+
+            <BriefSection title="Deliverables" icon={CheckCircle2}>
+              <EditField
+                label="Deliverables (one item per line)"
+                value={formData.deliverables}
+                onChange={(value) => updateField("deliverables", value)}
+                rows={6}
+              />
+            </BriefSection>
+
+            <BriefSection title="Ambiguities" icon={AlertCircle}>
+              <EditField
+                label="Ambiguities (one item per line)"
+                value={formData.ambiguities}
+                onChange={(value) => updateField("ambiguities", value)}
+                rows={5}
+              />
+            </BriefSection>
+
+            <BriefSection title="Clarification questions" icon={HelpCircle}>
+              <EditField
+                label="Questions (one item per line)"
+                value={formData.clarificationQuestions}
+                onChange={(value) =>
+                  updateField("clarificationQuestions", value)
+                }
+                rows={5}
+              />
+            </BriefSection>
+
+            <BriefSection title="Project constraints" icon={AlertCircle}>
+              <EditField
+                label="Constraints"
+                value={formData.constraints}
+                onChange={(value) => updateField("constraints", value)}
+                rows={4}
+              />
+            </BriefSection>
+
+            <BriefSection title="Project timeline">
+              <EditField
+                label="Timeline"
+                value={formData.timeline}
+                onChange={(value) => updateField("timeline", value)}
+                rows={3}
+              />
+            </BriefSection>
+
+            <BriefSection title="Project budget">
+              <EditField
+                label="Budget"
+                value={formData.budget}
+                onChange={(value) => updateField("budget", value)}
+                rows={3}
+              />
+            </BriefSection>
+
+            {/* SAVE AND CANCEL */}
+            <div className="flex flex-wrap justify-end gap-3 rounded-xl border border-[#E5E5E5] bg-white p-5">
+
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-5 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+              >
+                <X size={17} />
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? (
+                  <LoaderCircle size={17} className="animate-spin" />
+                ) : (
+                  <Save size={17} />
+                )}
+
+                {saving ? "Saving Changes..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        ) : (
+
+          /* ---------------- VIEW MODE ---------------- */
+
+          <>
+            {brief.originalRequest && (
+              <BriefSection title="Original project request" icon={FileText}>
+                <p className="whitespace-pre-wrap text-sm leading-7 text-gray-600">
+                  {brief.originalRequest}
+                </p>
+              </BriefSection>
+            )}
+
+            {brief.scope && (
+              <BriefSection title="Project scope" icon={CheckCircle2}>
+                <div className="grid gap-6 sm:grid-cols-2">
+
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-green-700">
+                      Included
+                    </h3>
+
+                    <ItemList items={brief.scope.included} />
+                  </div>
+
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-red-600">
+                      Excluded
+                    </h3>
+
+                    <ItemList items={brief.scope.excluded} />
+                  </div>
+
+                </div>
+              </BriefSection>
+            )}
+
+            <BriefSection title="Deliverables" icon={CheckCircle2}>
+              <ItemList items={brief.deliverables} />
+            </BriefSection>
+
+            <BriefSection title="Requirements" icon={FileText}>
+              <ItemList items={brief.requirements} />
+            </BriefSection>
+
+            <BriefSection title="Ambiguities" icon={AlertCircle}>
+              <ItemList items={brief.ambiguities} />
+            </BriefSection>
+
+            <BriefSection title="Clarification questions" icon={HelpCircle}>
+              <ItemList items={brief.clarificationQuestions} />
+            </BriefSection>
+
+            {brief.completionAnswers?.length > 0 && (
+              <BriefSection title="Clarification answers" icon={CheckCircle2}>
+                <div className="space-y-4">
+                  {brief.completionAnswers.map((item, index) => (
+                    <div
+                      key={item?._id || index}
+                      className="rounded-lg bg-[#FAFAF9] p-4"
+                    >
+                      <p className="text-sm font-medium">
+                        {item.question || `Question ${index + 1}`}
+                      </p>
+
+                      <p className="mt-2 text-sm leading-6 text-gray-600">
+                        {formatItem(item.answer)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </BriefSection>
+            )}
+
+            {brief.constraints && (
+              <BriefSection title="Project constraints" icon={AlertCircle}>
+                {Array.isArray(brief.constraints) ? (
+                  <ItemList items={brief.constraints} />
+                ) : (
+                  <p className="whitespace-pre-wrap text-sm leading-7 text-gray-600">
+                    {formatItem(brief.constraints)}
+                  </p>
+                )}
+              </BriefSection>
+            )}
+
+            {brief.timeline && (
+              <BriefSection title="Project timeline">
+                <p className="whitespace-pre-wrap text-sm leading-7 text-gray-600">
+                  {formatItem(brief.timeline)}
+                </p>
+              </BriefSection>
+            )}
+
+            {brief.budget && (
+              <BriefSection title="Project budget">
+                <p className="whitespace-pre-wrap text-sm leading-7 text-gray-600">
+                  {formatItem(brief.budget)}
+                </p>
+              </BriefSection>
+            )}
+          </>
+        )}
+
+        {/* FOOTER */}
+        {!editing && (
+          <div className="flex justify-center pb-8 pt-2">
+            <Link
+              to="/dashboard"
+              className="rounded-lg border border-[#E5E5E5] bg-white px-5 py-3 text-sm font-medium transition hover:bg-gray-50"
+            >
+              Back to Dashboard
+            </Link>
+          </div>
+        )}
+
+      </main>
+    </div>
+  );
+}
+
+export default BriefDetails;

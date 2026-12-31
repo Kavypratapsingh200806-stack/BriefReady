@@ -1,0 +1,620 @@
+
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  Sparkles,
+  FileText,
+  CheckCircle2,
+  AlertCircle,
+  HelpCircle,
+  LoaderCircle,
+  ClipboardList,
+  ShieldCheck,
+} from "lucide-react";
+import toast from "react-hot-toast";
+import api from "../services/api";
+
+const PROJECTS_KEY = "briefready_active_projects";
+
+function saveProject(project) {
+  try {
+    const projects = JSON.parse(
+      localStorage.getItem(PROJECTS_KEY) || "[]"
+    );
+
+    const updatedProjects = [
+      project,
+      ...projects.filter(
+        (item) => item.analysisId !== project.analysisId
+      ),
+    ];
+
+    localStorage.setItem(
+      PROJECTS_KEY,
+      JSON.stringify(updatedProjects)
+    );
+  } catch (error) {
+    console.error("Project tracking error:", error);
+    toast.error("Unable to save project tracking information.");
+  }
+}
+
+function updateProjectStatus(analysisId, status) {
+  try {
+    const projects = JSON.parse(
+      localStorage.getItem(PROJECTS_KEY) || "[]"
+    );
+
+    const updatedProjects = projects.map((project) =>
+      project.analysisId === analysisId
+        ? { ...project, status }
+        : project
+    );
+
+    localStorage.setItem(
+      PROJECTS_KEY,
+      JSON.stringify(updatedProjects)
+    );
+  } catch (error) {
+    console.error("Project status update error:", error);
+  }
+}
+
+function NewBrief() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const resumeAnalysisId = searchParams.get("analysisId");
+
+  const [projectRequest, setProjectRequest] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [loadingSavedAnalysis, setLoadingSavedAnalysis] = useState(false);
+
+  const [analysis, setAnalysis] = useState(null);
+  const [analysisId, setAnalysisId] = useState(null);
+
+  const [approving, setApproving] = useState(false);
+  const [approved, setApproved] = useState(false);
+
+  // Restore a previously saved analysis.
+  useEffect(() => {
+    if (!resumeAnalysisId) return;
+
+    const loadSavedAnalysis = async () => {
+      try {
+        setLoadingSavedAnalysis(true);
+
+        const response = await api.get(
+          `/ai/analyses/${resumeAnalysisId}`
+        );
+
+        const result = response.data.data;
+
+        // Support both wrapped and direct analysis responses.
+        const savedAnalysis = result.analysis || result;
+
+        if (!savedAnalysis.summary) {
+          throw new Error("Saved analysis data is incomplete.");
+        }
+
+        setAnalysis(savedAnalysis);
+        setAnalysisId(savedAnalysis._id || resumeAnalysisId);
+        setProjectRequest(savedAnalysis.originalRequest || "");
+
+        // If it was already approved, don't approve it again.
+        const isAlreadyApproved =
+          savedAnalysis.status !== "pending_review";
+
+        setApproved(isAlreadyApproved);
+
+        if (isAlreadyApproved) {
+          updateProjectStatus(resumeAnalysisId, "in_progress");
+        }
+
+        toast.success("Saved analysis loaded successfully!");
+      } catch (error) {
+        console.error("Saved analysis loading error:", error);
+
+        toast.error(
+          error.response?.data?.message ||
+            error.message ||
+            "Unable to load saved analysis."
+        );
+      } finally {
+        setLoadingSavedAnalysis(false);
+      }
+    };
+
+    loadSavedAnalysis();
+  }, [resumeAnalysisId]);
+
+  // Analyze a new project.
+  const handleAnalyze = async (e) => {
+    e.preventDefault();
+
+    if (projectRequest.trim().length < 10) {
+      toast.error("Please enter at least 10 characters.");
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setAnalysis(null);
+      setAnalysisId(null);
+      setApproved(false);
+
+      const response = await api.post("/ai/analyze", {
+        originalRequest: projectRequest.trim(),
+      });
+
+      const result = response.data.data;
+
+      setAnalysis(result.analysis);
+      setAnalysisId(result.analysisId);
+
+      saveProject({
+        analysisId: result.analysisId,
+        title:
+          result.analysis.summary?.slice(0, 70) ||
+          "Untitled Project",
+        originalRequest: projectRequest.trim(),
+        status: "pending_review",
+        createdAt: new Date().toISOString(),
+      });
+
+      toast.success("Your project has been analyzed!");
+    } catch (error) {
+      console.error("Analysis error:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to analyze your project. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Approve analysis and navigate to completion page.
+  const handleApprove = async () => {
+    if (!analysisId) {
+      toast.error("Analysis ID is missing.");
+      return;
+    }
+
+    try {
+      setApproving(true);
+
+      await api.post(`/ai/analyses/${analysisId}/approve`);
+
+      updateProjectStatus(analysisId, "in_progress");
+
+      setApproved(true);
+
+      toast.success("Project analysis approved successfully!");
+
+      navigate(`/completion/${analysisId}`);
+    } catch (error) {
+      console.error("Approval error:", error);
+
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to approve analysis."
+      );
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAFAF9] text-[#171717]">
+      {/* Header */}
+      <header className="border-b border-[#E5E5E5] bg-white">
+        <div className="mx-auto flex max-w-5xl items-center px-6 py-4">
+          <Link
+            to="/dashboard"
+            className="mr-4 rounded-lg p-2 transition hover:bg-gray-100"
+          >
+            <ArrowLeft size={20} />
+          </Link>
+
+          <Link to="/" className="text-xl font-bold tracking-tight">
+            BriefReady<span className="text-violet-600">.</span>
+          </Link>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl px-6 py-12">
+        {/* Page Introduction */}
+        <div className="mb-8">
+          <div className="mb-3 flex items-center gap-2 text-sm font-medium text-violet-600">
+            <Sparkles size={17} />
+            AI PROJECT ANALYSIS
+          </div>
+
+          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+            Let's understand your project.
+          </h1>
+
+          <p className="mt-3 max-w-2xl text-gray-500">
+            Describe your idea in your own words. Our AI will identify
+            requirements, missing details, ambiguities and deliverables.
+          </p>
+        </div>
+
+        {/* Saved Analysis Loading */}
+        {loadingSavedAnalysis && (
+          <div className="mb-6 rounded-xl border border-violet-100 bg-violet-50 p-6 text-center">
+            <LoaderCircle
+              size={28}
+              className="mx-auto mb-3 animate-spin text-violet-600"
+            />
+
+            <h3 className="font-semibold">
+              Restoring your saved analysis...
+            </h3>
+
+            <p className="mt-2 text-sm text-gray-500">
+              Fetching your previously generated project results.
+            </p>
+          </div>
+        )}
+
+        {/* Project Description Form */}
+        <form
+          onSubmit={handleAnalyze}
+          className="rounded-2xl border border-[#E5E5E5] bg-white p-6 shadow-sm sm:p-8"
+        >
+          <label className="mb-3 block text-sm font-semibold">
+            Describe your project
+          </label>
+
+          <textarea
+            value={projectRequest}
+            onChange={(e) => setProjectRequest(e.target.value)}
+            placeholder="Example: I want to build an e-commerce website where users can browse products, add items to cart, make payments and track their orders. Admin should be able to manage products and orders..."
+            rows={8}
+            maxLength={10000}
+            disabled={loading || loadingSavedAnalysis}
+            className="w-full resize-y rounded-xl border border-[#E5E5E5] bg-[#FAFAF9] p-4 text-sm leading-7 outline-none transition placeholder:text-gray-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-100 disabled:opacity-60"
+          />
+
+          <div className="mt-2 flex items-center justify-between text-xs text-gray-400">
+            <span>Be as descriptive as possible.</span>
+            <span>{projectRequest.length}/10000</span>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-gray-400">
+              Minimum 10 characters required.
+            </p>
+
+            <button
+              type="submit"
+              disabled={
+                loading ||
+                loadingSavedAnalysis ||
+                projectRequest.trim().length < 10
+              }
+              className="flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {loading ? (
+                <>
+                  <LoaderCircle size={17} className="animate-spin" />
+                  Analyzing project...
+                </>
+              ) : (
+                <>
+                  <Sparkles size={17} />
+                  Analyze Project
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        {/* Analysis Loading */}
+        {loading && (
+          <div className="mt-8 rounded-xl border border-violet-100 bg-violet-50 p-6 text-center">
+            <LoaderCircle
+              size={28}
+              className="mx-auto mb-3 animate-spin text-violet-600"
+            />
+
+            <h3 className="font-semibold">
+              Understanding your idea...
+            </h3>
+
+            <p className="mt-2 text-sm text-gray-500">
+              Identifying requirements, ambiguities and deliverables.
+            </p>
+          </div>
+        )}
+
+        {/* Analysis Results */}
+        {analysis && (
+          <section className="mt-10 space-y-6">
+            {/* Analysis Heading */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-violet-600">
+                  {resumeAnalysisId
+                    ? "SAVED ANALYSIS RESTORED"
+                    : "ANALYSIS COMPLETE"}
+                </p>
+
+                <h2 className="mt-1 text-2xl font-semibold">
+                  Project analysis
+                </h2>
+              </div>
+
+              <span className="rounded-full bg-green-50 px-3 py-1.5 text-xs font-medium text-green-700">
+                <CheckCircle2 className="mr-1 inline" size={14} />
+                Generated
+              </span>
+            </div>
+
+            {/* Project Summary */}
+            <div className="rounded-xl border border-[#E5E5E5] bg-white p-6">
+              <div className="mb-4 flex items-center gap-2">
+                <FileText className="text-violet-600" size={20} />
+                <h3 className="font-semibold">Project summary</h3>
+              </div>
+
+              <p className="text-sm leading-7 text-gray-600">
+                {analysis.summary}
+              </p>
+            </div>
+
+            {/* Requirements */}
+            <div className="rounded-xl border border-[#E5E5E5] bg-white p-6">
+              <div className="mb-5 flex items-center gap-2">
+                <ClipboardList className="text-violet-600" size={20} />
+                <h3 className="font-semibold">
+                  Identified requirements
+                </h3>
+              </div>
+
+              {analysis.requirements?.length ? (
+                <div className="space-y-4">
+                  {analysis.requirements.map((item, index) => (
+                    <div
+                      key={index}
+                      className="border-b border-gray-100 pb-4 last:border-0 last:pb-0"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <p className="text-sm font-medium">
+                          {item.text}
+                        </p>
+
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-xs capitalize ${
+                            item.status === "confirmed"
+                              ? "bg-green-50 text-green-700"
+                              : item.status === "missing"
+                              ? "bg-red-50 text-red-700"
+                              : "bg-amber-50 text-amber-700"
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </div>
+
+                      {item.reason && (
+                        <p className="mt-2 text-xs leading-6 text-gray-500">
+                          {item.reason}
+                        </p>
+                      )}
+
+                      {item.impact && (
+                        <p className="mt-1 text-xs text-gray-500">
+                          <span className="font-medium">Impact:</span>{" "}
+                          {item.impact}
+                        </p>
+                      )}
+
+                      {item.evidence && (
+                        <p className="mt-1 text-xs text-gray-500">
+                          <span className="font-medium">Evidence:</span>{" "}
+                          {item.evidence}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  No requirements returned.
+                </p>
+              )}
+            </div>
+
+            {/* Ambiguities */}
+            <div className="rounded-xl border border-[#E5E5E5] bg-white p-6">
+              <div className="mb-5 flex items-center gap-2">
+                <AlertCircle className="text-amber-600" size={20} />
+                <h3 className="font-semibold">
+                  Ambiguities to resolve
+                </h3>
+              </div>
+
+              {analysis.ambiguities?.length ? (
+                <ul className="space-y-3">
+                  {analysis.ambiguities.map((item, index) => (
+                    <li
+                      key={index}
+                      className="rounded-lg bg-amber-50 p-4 text-sm text-gray-700"
+                    >
+                      <p>
+                        {typeof item === "string" ? item : item.text}
+                      </p>
+
+                      {typeof item === "object" && item.reason && (
+                        <p className="mt-2 text-xs text-gray-500">
+                          {item.reason}
+                        </p>
+                      )}
+
+                      {typeof item === "object" && item.impact && (
+                        <p className="mt-1 text-xs text-gray-500">
+                          Impact: {item.impact}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  No major ambiguities identified.
+                </p>
+              )}
+            </div>
+
+            {/* Deliverables */}
+            <div className="rounded-xl border border-[#E5E5E5] bg-white p-6">
+              <div className="mb-5 flex items-center gap-2">
+                <CheckCircle2 className="text-green-600" size={20} />
+                <h3 className="font-semibold">
+                  Expected deliverables
+                </h3>
+              </div>
+
+              {analysis.deliverables?.length ? (
+                <ul className="space-y-3">
+                  {analysis.deliverables.map((item, index) => (
+                    <li
+                      key={index}
+                      className="flex gap-3 text-sm text-gray-600"
+                    >
+                      <CheckCircle2
+                        size={17}
+                        className="mt-0.5 shrink-0 text-green-600"
+                      />
+                      {typeof item === "string" ? item : item.text}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  No deliverables returned.
+                </p>
+              )}
+            </div>
+
+            {/* Clarification Questions */}
+            <div className="rounded-xl border border-[#E5E5E5] bg-white p-6">
+              <div className="mb-5 flex items-center gap-2">
+                <HelpCircle className="text-violet-600" size={20} />
+
+                <h3 className="font-semibold">
+                  Clarification questions
+                </h3>
+              </div>
+
+              {analysis.clarificationQuestions?.length ? (
+                <div className="space-y-3">
+                  {analysis.clarificationQuestions.map((item, index) => (
+                    <div
+                      key={index}
+                      className="rounded-lg bg-[#FAFAF9] p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-medium">
+                          {item.question}
+                        </p>
+
+                        <span className="text-xs capitalize text-violet-600">
+                          {item.priority} priority
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  No clarification questions returned.
+                </p>
+              )}
+            </div>
+
+            {/* Saved Analysis Information */}
+            <div className="rounded-xl border border-violet-200 bg-violet-50 p-5">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="text-violet-700" size={19} />
+
+                <p className="text-sm font-medium text-violet-800">
+                  Your analysis has been saved.
+                </p>
+              </div>
+
+              <p className="mt-2 break-all text-xs text-violet-600">
+                Analysis ID: {analysisId}
+              </p>
+
+              <p className="mt-3 text-sm text-gray-600">
+                Review the findings above before proceeding.
+              </p>
+            </div>
+
+            {/* Approval Section */}
+            <div className="rounded-xl border border-[#E5E5E5] bg-white p-6">
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="font-semibold">
+                    {approved
+                      ? "Analysis already approved!"
+                      : "Ready to proceed?"}
+                  </h3>
+
+                  <p className="mt-2 max-w-lg text-sm leading-6 text-gray-500">
+                    {approved
+                      ? "This analysis has already been approved. Continue to complete the missing project details."
+                      : "Make sure the generated requirements and project scope accurately reflect your idea before approval."}
+                  </p>
+                </div>
+
+                {approved ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(`/completion/${analysisId}`)
+                    }
+                    className="flex shrink-0 items-center justify-center gap-2 rounded-lg bg-violet-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-violet-700"
+                  >
+                    <ArrowLeft size={17} />
+                    Continue Clarification
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleApprove}
+                    disabled={approving}
+                    className="flex shrink-0 items-center justify-center gap-2 rounded-lg bg-violet-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {approving ? (
+                      <>
+                        <LoaderCircle
+                          size={17}
+                          className="animate-spin"
+                        />
+                        Approving...
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={17} />
+                        Approve Analysis
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default NewBrief;
