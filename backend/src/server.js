@@ -1,3 +1,4 @@
+
 import "dotenv/config";
 import app from "./app.js";
 import { connectDatabase } from "./config/database.js";
@@ -12,7 +13,7 @@ const startServer = async () => {
 
     await connectDatabase();
 
-    app.listen(PORT, () => {
+    app.listen(PORT, "0.0.0.0", () => {
       console.log(`BriefReady API listening on port ${PORT}`);
     });
   } catch (error) {
