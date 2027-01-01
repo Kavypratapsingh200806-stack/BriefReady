@@ -696,10 +696,6 @@ function Dashboard() {
           </div>
 
           <div className="px-5 pt-8">
-            <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
-              Workspace
-            </p>
-
             <Link
               to="/dashboard"
               onClick={() => setMobileMenuOpen(false)}
@@ -736,40 +732,14 @@ function Dashboard() {
 
           <div className="mx-5 mt-8 border-t border-white/10" />
 
+          {/* Saved Briefs */}
           <div className="px-5 pt-7">
-            <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
-              Your workspace
-            </p>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
-                <span className="flex items-center gap-3">
-                  <FolderOpen size={17} />
-                  All projects
-                </span>
-                <span className="text-xs text-slate-500">{stats.total}</span>
-              </div>
-              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
-                <span className="flex items-center gap-3">
-                  <Clock3 size={17} />
-                  In progress
-                </span>
-                <span className="text-xs text-slate-500">{stats.active}</span>
-              </div>
-              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
-                <span className="flex items-center gap-3">
-                  <CheckCircle2 size={17} />
-                  Completed
-                </span>
-                <span className="text-xs text-slate-500">{stats.completed}</span>
-              </div>
-              <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
-                <span className="flex items-center gap-3">
-                  <FileText size={17} />
-                  Saved briefs
-                </span>
-                <span className="text-xs text-slate-500">{stats.briefs}</span>
-              </div>
+            <div className="flex items-center justify-between rounded-xl px-4 py-3 text-sm text-slate-300">
+              <span className="flex items-center gap-3">
+                <FileText size={17} />
+                Saved briefs
+              </span>
+              <span className="text-xs text-slate-500">{stats.briefs}</span>
             </div>
           </div>
 
